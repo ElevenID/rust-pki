@@ -16,6 +16,9 @@ see the most recent entry.*
   also enable it.
 
 ### Changed
+- An absent trust-anchor path-length constraint no longer replaces an explicitly raised initial
+  limit with 15. The initial limit still defaults to 15, and an explicit anchor constraint can
+  only reduce it. TrustAnchorInfo limits retain their full u32 range without truncation.
 - Certificate and trust-anchor construction rejects duplicate extension OIDs, critical or
   non-critical, before populating extension caches. These malformed objects now fail to parse
   instead of relying on later critical-extension processing to reject them.
