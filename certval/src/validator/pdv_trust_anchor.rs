@@ -33,6 +33,8 @@ use crate::validator::pdv_extension::*;
 /// an optional locator naming where it was read from, and optional parsed extensions, in support of
 /// certification path development and
 /// validation operations.
+/// Construction rejects duplicate OIDs within each extension sequence, independently of whether
+/// trust-anchor constraint enforcement is enabled during validation.
 #[derive(Clone, Eq, PartialEq)]
 pub struct PDVTrustAnchorChoice {
     /// Binary, encoded TrustAnchorChoice object
@@ -47,6 +49,20 @@ pub struct PDVTrustAnchorChoice {
 
 impl PDVTrustAnchorChoice {
     fn new(ta: TrustAnchorChoice<Raw>) -> der::Result<Self> {
+        let extensions = match &ta {
+            TrustAnchorChoice::Certificate(cert) => cert.tbs_certificate().extensions(),
+            TrustAnchorChoice::TbsCertificate(tbs) => tbs.extensions(),
+            TrustAnchorChoice::TaInfo(info) => {
+                // These are separate extension sequences; TrustAnchorInfo may override fields
+                // from its wrapped certificate, but neither sequence may repeat an OID itself.
+                ensure_unique_extension_oids(info.extensions.as_ref())?;
+                info.cert_path
+                    .as_ref()
+                    .and_then(|controls| controls.certificate.as_ref())
+                    .and_then(|cert| cert.tbs_certificate().extensions())
+            }
+        };
+        ensure_unique_extension_oids(extensions)?;
         let mut pdv_ta = PDVTrustAnchorChoice {
             encoded_ta: ta.to_der()?,
             decoded_ta: ta,

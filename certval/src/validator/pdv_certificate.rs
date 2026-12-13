@@ -19,7 +19,8 @@ use crate::EXTS_OF_INTEREST;
 /// optional locator naming where it was read from, and optional parsed extensions, in support of
 /// certification path development and validation operations.
 ///
-/// The parsed extensions are usually those listed in tne [`EXTS_OF_INTEREST`].
+/// The parsed extensions are usually those listed in tne [`EXTS_OF_INTEREST`]. Construction rejects
+/// duplicate extension OIDs, whether critical or non-critical, before any extensions are cached.
 #[derive(Clone, Eq, PartialEq)]
 pub struct PDVCertificate {
     /// Binary, encoded Certificate object
@@ -34,6 +35,7 @@ pub struct PDVCertificate {
 
 impl PDVCertificate {
     fn new(cert: CertificateInner<Raw>) -> der::Result<Self> {
+        ensure_unique_extension_oids(cert.tbs_certificate().extensions())?;
         let mut pdv_cert = PDVCertificate {
             encoded_cert: cert.to_der()?,
             decoded_cert: cert,
@@ -76,6 +78,7 @@ impl TryFrom<&[u8]> for PDVCertificate {
 
     fn try_from(enc_cert: &[u8]) -> der::Result<Self> {
         let cert = CertificateInner::from_der(enc_cert)?;
+        ensure_unique_extension_oids(cert.tbs_certificate().extensions())?;
         let mut pdv_cert = PDVCertificate {
             encoded_cert: enc_cert.to_vec(),
             decoded_cert: cert,

@@ -16,6 +16,9 @@ see the most recent entry.*
   also enable it.
 
 ### Changed
+- Certificate and trust-anchor construction rejects duplicate extension OIDs, critical or
+  non-critical, before populating extension caches. These malformed objects now fail to parse
+  instead of relying on later critical-extension processing to reject them.
 - RSA minimum-key-size policy applies independently of the signature provider. The PKCS #1
   public-key format parser remains available without the bundled RSA arithmetic.
 

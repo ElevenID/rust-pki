@@ -1,6 +1,6 @@
 //! Wrappers around asn.1 encoder/decoder structures to support certification path processing
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::asn1::piv_naci_indicator::{PivNaciIndicator, PIV_NACI_INDICATOR};
 use crate::ocsp::OcspNoCheck;
@@ -13,7 +13,7 @@ use const_oid::db::rfc5912::{
 };
 use const_oid::db::rfc6960::ID_PKIX_OCSP_NOCHECK;
 use der::{asn1::ObjectIdentifier, Decode};
-use x509_cert::ext::{pkix::crl::CrlDistributionPoints, pkix::*};
+use x509_cert::ext::{pkix::crl::CrlDistributionPoints, pkix::*, Extensions};
 
 use crate::util::error::*;
 
@@ -44,6 +44,23 @@ pub trait ExtensionProcessing {
 /// identifier values. This is used to avoid parsing extensions repeatedly when performing certification
 /// path processing.
 pub type ParsedExtensions = BTreeMap<ObjectIdentifier, PDVExtension>;
+
+/// RFC 5280 Section 4.2 permits at most one instance of each extension type, regardless of
+/// criticality. Check before populating an OID-keyed cache so no occurrence is silently discarded.
+pub(crate) fn ensure_unique_extension_oids(extensions: Option<&Extensions>) -> der::Result<()> {
+    let mut seen = BTreeSet::new();
+    if let Some(extensions) = extensions {
+        for extension in extensions {
+            if !seen.insert(extension.extn_id) {
+                return Err(der::ErrorKind::Value {
+                    tag: der::Tag::Sequence,
+                }
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
 
 /// [`PDVExtension`] provides a wrapper for supported extension types. At present this does not support
 /// the CRLReason, IssuingDistributionPoint, FreshestCRL and CRLDistributionPoints extensions.
