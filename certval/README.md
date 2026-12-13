@@ -17,6 +17,10 @@ built on certval, as a command-line tool, a desktop application and a browser ap
 see [certval-verify](https://github.com/carl-wallace/certval-verify), a certificate validator in one source file that
 takes its trust anchors and CA certificates from the `certval_stores_*` crates.
 
+Certification path settings require intermediate CA certificates to carry KeyUsage by default.
+`set_require_ca_key_usage(false)` permits an absent extension under RFC 5280 Section 6.1.4(n);
+present KeyUsage extensions must still decode and assert keyCertSign.
+
 ## Crate Feature Flags
 
 The certval library provides feature gates that enable varying levels of support.

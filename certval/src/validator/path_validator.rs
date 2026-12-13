@@ -735,9 +735,9 @@ pub fn check_names(
     Ok(())
 }
 
-/// `check_key_usage` ensures all intermediate CA certificates assert the keyCertSign bit and that the
-/// target certificate asserts the bits from the `PS_KEY_USAGE` item in the [`CertificationPathSettings`],
-/// if any.
+/// `check_key_usage` requires keyCertSign in every present intermediate CA KeyUsage extension.
+/// [`PS_REQUIRE_CA_KEY_USAGE`] additionally requires the extension to be present (true by default).
+/// The target certificate must assert the bits from [`PS_KEY_USAGE`], if any, when it has KeyUsage.
 pub fn check_key_usage(
     _pe: &PkiEnvironment,
     cps: &CertificationPathSettings,
@@ -749,12 +749,19 @@ pub fn check_key_usage(
         let pdv_ext: Option<&PDVExtension> = ca_cert.get_extension(&ID_CE_KEY_USAGE)?;
         let ku = match pdv_ext {
             Some(PDVExtension::KeyUsage(ku)) => ku,
-            // RFC 5280 6.1.4(n) gates the keyCertSign check on the key usage extension being
-            // present, so an intermediate lacking one is not a conformance failure; rejecting it is
-            // a deliberate fail-closed choice, since a modern CA certificate always carries key
-            // usage asserting keyCertSign.
+            // The cache also omits extensions that failed to decode. The opt-out is only for
+            // actual absence, not a present but malformed extension (RFC 5280 6.1.4(n)).
+            None if !cps.get_require_ca_key_usage()
+                && ca_cert
+                    .decoded()
+                    .tbs_certificate()
+                    .extensions()
+                    .is_none_or(|exts| !exts.iter().any(|ext| ext.extn_id == ID_CE_KEY_USAGE)) =>
+            {
+                continue;
+            }
             _ => {
-                log_error_for_ca(ca_cert, "key usage extension is missing");
+                log_error_for_ca(ca_cert, "key usage extension is missing or undecodable");
                 cpr.set_validation_status(PathValidationStatus::InvalidKeyUsage);
                 cpr.set_failure_index(pos as u32 + 1);
                 return Err(Error::PathValidation(PathValidationStatus::InvalidKeyUsage));
@@ -1393,10 +1400,10 @@ mod tests {
         out
     }
 
-    /// Returns `cert` with an extension of type `oid` carrying `value` in place of any it had. The
-    /// signature no longer verifies, which the checks exercised here do not consult.
-    fn with_extension(cert: &[u8], oid: ObjectIdentifier, critical: bool, value: &[u8]) -> Vec<u8> {
-        use der::asn1::{Any, OctetString};
+    /// Edits a fixture's extension list. The signature no longer verifies, which the policy checks
+    /// exercised here do not consult.
+    fn edit_extensions(cert: &[u8], edit: impl FnOnce(&mut x509_cert::ext::Extensions)) -> Vec<u8> {
+        use der::asn1::Any;
         use der::{Encode, Tag, TagNumber, Tagged};
         use x509_cert::ext::Extension;
 
@@ -1414,17 +1421,27 @@ mod tests {
             }
             _ => vec![],
         };
-        exts.retain(|e| e.extn_id != oid);
-        exts.push(Extension {
-            extn_id: oid,
-            critical,
-            extn_value: OctetString::new(value.to_vec()).unwrap(),
-        });
+        edit(&mut exts);
         tbs.push(Any::new(exts_tag, exts.to_der().unwrap()).unwrap());
         let tbs = Any::from_der(&tbs.to_der().unwrap()).unwrap();
         vec![tbs, outer[1].clone(), outer[2].clone()]
             .to_der()
             .unwrap()
+    }
+
+    /// Replaces any extension of type `oid` with the supplied value.
+    fn with_extension(cert: &[u8], oid: ObjectIdentifier, critical: bool, value: &[u8]) -> Vec<u8> {
+        use der::asn1::OctetString;
+        use x509_cert::ext::Extension;
+
+        edit_extensions(cert, |exts| {
+            exts.retain(|e| e.extn_id != oid);
+            exts.push(Extension {
+                extn_id: oid,
+                critical,
+                extn_value: OctetString::new(value.to_vec()).unwrap(),
+            });
+        })
     }
 
     /// Runs the checks `validate_path_rfc5280` runs, signatures aside, over trust anchor, a CA
@@ -1459,6 +1476,68 @@ mod tests {
 
     const ENCODING_ERROR: Result<()> =
         Err(Error::PathValidation(PathValidationStatus::EncodingError));
+
+    /// Exercises the KeyUsage policy alone, independently of the fixture's issuer or signature.
+    fn check_ca_key_usage(ca: &[u8], require_presence: Option<bool>) -> Result<()> {
+        let ta = include_bytes!("../../tests/examples/TrustAnchorRootCertificate.crt");
+        let ee = include_bytes!("../../tests/examples/ValidCertificatePathTest1EE.crt");
+        let path = CertificationPath::new(
+            PDVTrustAnchorChoice::try_from(ta.as_slice()).unwrap(),
+            vec![PDVCertificate::try_from(ca).unwrap()],
+            PDVCertificate::try_from(ee.as_slice()).unwrap(),
+        );
+        let mut cps = CertificationPathSettings::new();
+        if let Some(require_presence) = require_presence {
+            cps.set_require_ca_key_usage(require_presence);
+        }
+        check_key_usage(
+            &PkiEnvironment::new(),
+            &cps,
+            &path,
+            &mut CertificationPathResults::new(),
+        )
+    }
+
+    #[test]
+    fn ca_key_usage_absence_is_configurable() {
+        let ca = include_bytes!("../../tests/examples/GoodCACert.crt");
+        assert_eq!(check_ca_key_usage(ca, None), Ok(()));
+        let absent = edit_extensions(ca, |exts| exts.retain(|ext| ext.extn_id != ID_CE_KEY_USAGE));
+
+        assert_eq!(
+            check_ca_key_usage(&absent, None),
+            Err(Error::PathValidation(PathValidationStatus::InvalidKeyUsage))
+        );
+        assert_eq!(check_ca_key_usage(&absent, Some(false)), Ok(()));
+    }
+
+    #[test]
+    fn ca_key_usage_present_extensions_cannot_opt_out() {
+        let invalid = Err(Error::PathValidation(PathValidationStatus::InvalidKeyUsage));
+        for ca in [
+            include_bytes!(
+                "../../tests/examples/PKITS_data_2048/certs/keyUsageCriticalkeyCertSignFalseCACert.crt"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../tests/examples/PKITS_data_2048/certs/keyUsageNotCriticalkeyCertSignFalseCACert.crt"
+            )
+            .as_slice(),
+        ] {
+            assert_eq!(check_ca_key_usage(ca, None), invalid);
+            assert_eq!(check_ca_key_usage(ca, Some(false)), invalid);
+        }
+
+        let ca = include_bytes!("../../tests/examples/GoodCACert.crt");
+        for critical in [true, false] {
+            // Invalid BIT STRING: the unused-bit count cannot be eight. Parsing the PDV wrapper
+            // succeeds but its extension cache omits this value; that must not imply absence.
+            let malformed =
+                with_extension(ca, ID_CE_KEY_USAGE, critical, &[0x03, 0x02, 0x08, 0x01]);
+            assert_eq!(check_ca_key_usage(&malformed, None), invalid);
+            assert_eq!(check_ca_key_usage(&malformed, Some(false)), invalid);
+        }
+    }
 
     // Name constraints permitting only example.com, which the end entity's evil.com violates. Each
     // malformed form must refuse the path rather than read as no constraint at all.

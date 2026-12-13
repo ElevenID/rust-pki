@@ -251,6 +251,12 @@ pub static PS_MIN_RSA_MODULUS_BITS: &str = "psMinRsaModulusBits";
 /// algorithms unconstrained.
 pub static PS_PERMITTED_SIGNATURE_ALGORITHMS: &str = "psPermittedSignatureAlgorithms";
 
+/// `PS_REQUIRE_CA_KEY_USAGE` controls whether intermediate CA certificates must carry a KeyUsage
+/// extension. It defaults to true. Set it to false to follow RFC 5280 Section 6.1.4(n) when the
+/// extension is absent. A present extension must always decode and assert keyCertSign, regardless
+/// of this setting; this does not change the target certificate's [`PS_KEY_USAGE`] policy.
+pub static PS_REQUIRE_CA_KEY_USAGE: &str = "psRequireCaKeyUsage";
+
 /// `PS_KEY_USAGE` is used to retrieve a [`KeyUsageSettings`] flag set from a [`CertificationPathSettings`]
 /// object; a settings file writes it as its raw bits, `{"KeyUsageValue": 5}` for digitalSignature and
 /// keyEncipherment. The first 9 bits from the value will be considered (all other bits are ignored) when evaluating
@@ -834,6 +840,7 @@ impl CertificationPathSettings {
     }
 }
 
+cps_gets_and_sets_with_default!(PS_REQUIRE_CA_KEY_USAGE, bool, true);
 cps_gets_and_sets_with_default!(PS_EXTENDED_KEY_USAGE_PATH, bool, false);
 cps_gets_and_sets_with_default!(
     PS_INITIAL_PATH_LENGTH_CONSTRAINT,
@@ -1021,6 +1028,7 @@ fn test_default_gets_cps() {
 
     assert!(!cps.get_enforce_trust_anchor_constraints());
     assert!(cps.get_enforce_trust_anchor_validity());
+    assert!(cps.get_require_ca_key_usage());
     assert!(!cps.get_extended_key_usage_path());
     assert_eq!(Duration::from_secs(60), cps.get_crl_timeout());
     // Ten seconds each: the values these two fetches were fixed at before they became settings, so
@@ -1118,6 +1126,8 @@ fn test_default_sets_cps() {
     assert!(cps.get_enforce_trust_anchor_constraints());
     cps.set_enforce_trust_anchor_validity(false);
     assert!(!cps.get_enforce_trust_anchor_validity());
+    cps.set_require_ca_key_usage(false);
+    assert!(!cps.get_require_ca_key_usage());
     cps.set_extended_key_usage_path(true);
     assert!(cps.get_extended_key_usage_path());
     cps.set_crl_timeout(Duration::from_secs(120));

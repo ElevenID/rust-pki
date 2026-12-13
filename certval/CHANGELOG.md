@@ -9,6 +9,9 @@ see the most recent entry.*
 ## [Unreleased]
 
 ### Added
+- `PS_REQUIRE_CA_KEY_USAGE`, defaulting to true, makes the stricter CA KeyUsage presence policy
+  configurable. Disabling it permits only an absent extension; a present extension must still
+  decode and assert keyCertSign.
 - A default-enabled `rustcrypto` feature for the bundled hashing and signature-verification
   callbacks. Applications can disable default features and register their own callbacks without
   compiling the bundled signature implementations. Existing users of `default-features = false`
