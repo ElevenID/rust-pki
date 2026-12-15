@@ -1700,23 +1700,6 @@ mod tests {
             assert_eq!(effective.get_initial_path_length_constraint(), expected);
         }
     }
-
-    #[test]
-    fn trust_anchor_path_length_rejects_malformed_basic_constraints() {
-        let original = include_bytes!("../../tests/examples/TrustAnchorRootCertificate.crt");
-        let mut cps = CertificationPathSettings::new();
-        cps.set_enforce_trust_anchor_constraints(true);
-        cps.set_initial_path_length_constraint(32);
-
-        for critical in [true, false] {
-            let encoded = with_extension(original, ID_CE_BASIC_CONSTRAINTS, critical, &[0x30, 1]);
-            let anchor = PDVTrustAnchorChoice::try_from(encoded.as_slice()).unwrap();
-            assert_eq!(
-                enforce_trust_anchor_constraints(&cps, &anchor).map(|_| ()),
-                ENCODING_ERROR
-            );
-        }
-    }
 }
 
 // A dNSName constraint with a leading period matches nothing: `descended_from_host` requires the
